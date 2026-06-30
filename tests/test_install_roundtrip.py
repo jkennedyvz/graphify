@@ -16,6 +16,7 @@ directory.
 from __future__ import annotations
 
 import os
+import json
 import shutil
 import tempfile
 from pathlib import Path
@@ -120,6 +121,60 @@ def test_amp_project_install_at_agents_path(tmp_path, monkeypatch):
         assert dst.exists()
         mainmod._remove_skill_file("amp", project=True, project_dir=project_dir)
         assert not dst.exists()
+
+
+def test_deepagents_user_install_uses_agents_global_path(tmp_path, monkeypatch):
+    """DeepAgents user-scope install lands where deepagents-code already discovers skills."""
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.chdir(tmp_path)
+    with patch("graphify.__main__.Path.home", return_value=home):
+        dst = mainmod._copy_skill_file("deepagents", project=False)
+        assert dst == home / ".agents" / "skills" / "graphify" / "SKILL.md"
+        assert dst.exists()
+        assert "/skill:graphify" in dst.read_text(encoding="utf-8")
+        mainmod._remove_skill_file("deepagents", project=False)
+        assert not dst.exists()
+
+
+def test_deepagents_project_install_uses_deepagents_path(tmp_path, monkeypatch):
+    """Project-scope DeepAgents install uses .deepagents/skills, not .agents/skills."""
+    project_dir = tmp_path / "proj"
+    project_dir.mkdir()
+    monkeypatch.chdir(project_dir)
+    with patch("graphify.__main__.Path.home", return_value=tmp_path / "home"):
+        dst = mainmod._copy_skill_file("deepagents", project=True, project_dir=project_dir)
+        assert dst == project_dir / ".deepagents" / "skills" / "graphify" / "SKILL.md"
+        assert dst.exists()
+        assert not (project_dir / ".agents" / "skills" / "graphify" / "SKILL.md").exists()
+        mainmod._remove_skill_file("deepagents", project=True, project_dir=project_dir)
+        assert not dst.exists()
+
+
+def test_deepagents_mcp_config_merges_and_removes(tmp_path, monkeypatch):
+    """DeepAgents MCP install preserves existing servers and only removes graphify."""
+    project_dir = tmp_path / "proj"
+    project_dir.mkdir()
+    monkeypatch.chdir(project_dir)
+    config = project_dir / ".mcp.json"
+    config.write_text(
+        json.dumps({"mcpServers": {"existing": {"command": "server"}}}),
+        encoding="utf-8",
+    )
+
+    with patch("graphify.__main__.shutil.which", return_value=None):
+        mainmod._install_deepagents_mcp_config(project=True, project_dir=project_dir)
+    data = json.loads(config.read_text(encoding="utf-8"))
+    assert data["mcpServers"]["existing"] == {"command": "server"}
+    assert data["mcpServers"]["graphify"] == {
+        "command": "graphify-mcp",
+        "args": [],
+        "transport": "stdio",
+    }
+
+    assert mainmod._remove_deepagents_mcp_config(project=True, project_dir=project_dir)
+    data = json.loads(config.read_text(encoding="utf-8"))
+    assert data["mcpServers"] == {"existing": {"command": "server"}}
 
 
 def test_vscode_install_uninstall_roundtrip(tmp_path, monkeypatch):

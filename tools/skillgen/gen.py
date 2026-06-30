@@ -169,6 +169,17 @@ _AGENTS_MD_HOOKS: dict[str, dict[str, str]] = {
         "uninstall_block": "graphify agents uninstall  # remove the section",
         "pretooluse_note": "",
     },
+    "deepagents": {
+        "heading_suffix": " (DeepAgents-Code)",
+        "host_display": "DeepAgents-Code",
+        "install_block": "graphify deepagents install",
+        "uninstall_block": "graphify deepagents uninstall  # remove the section",
+        "pretooluse_note": (
+            "\n> **Note:** DeepAgents-Code does not support Claude Code's "
+            "PreToolUse hook. After any code file edit, run `graphify update .` "
+            "before answering architecture questions so the graph stays current.\n"
+        ),
+    },
 }
 # The prose file name the lean-core hooks pointer names, per hooks variant.
 _HOOKS_TARGET = {
@@ -252,6 +263,7 @@ class Platform:
     refs_dst: str | None = None
     name: str = "graphify"
     description: str | None = None
+    license: str | None = None
     trigger: str | None = None  # removed — not part of Agent Skills spec (#1180)
     dispatch: str | None = None
     extraction: str = "verbose"
@@ -290,6 +302,7 @@ def load_platforms() -> dict[str, Platform]:
             refs_dst=cfg.get("refs_dst"),
             name=cfg.get("name", "graphify"),
             description=cfg.get("description"),
+            license=cfg.get("license"),
             trigger=cfg.get("trigger"),
             dispatch=cfg.get("dispatch"),
             extraction=cfg.get("extraction", "verbose"),
@@ -332,6 +345,8 @@ def _render_frontmatter(platform: Platform) -> str:
     if platform.description is None:
         raise ValueError(f"split platform '{platform.key}' is missing a description")
     lines = ["---", f"name: {platform.name}", f'description: "{platform.description}"']
+    if platform.license is not None:
+        lines.append(f"license: {platform.license}")
     lines.append("---")
     return "\n".join(lines)
 
@@ -431,6 +446,14 @@ def render(platform: Platform) -> list[RenderedArtifact]:
             body = _read_fragment(references[name])
         rel = f"{platform.refs_dst}/{name}.md"
         artifacts.append(RenderedArtifact(rel, body))
+    if platform.key == "deepagents":
+        artifacts = [
+            RenderedArtifact(
+                art.path,
+                re.sub(r"/graphify(?!-out)", "/skill:graphify", art.content),
+            )
+            for art in artifacts
+        ]
     return artifacts
 
 
@@ -604,6 +627,11 @@ def audit_coverage(platform: Platform) -> list[str]:
     """
     if platform.bucket != "split":
         return []  # monoliths are guarded by the round-trip validator instead.
+    if platform.key == "deepagents":
+        # DeepAgents is a post-v8 platform with an intentional slash-command
+        # rewrite (/skill:graphify), so there is no historical host body whose
+        # headings can be meaningfully single-homed.
+        return []
 
     problems: list[str] = []
     baseline_headings = headings(_git_show(_v8_baseline_ref(platform.key)))

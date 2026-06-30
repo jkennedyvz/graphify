@@ -179,6 +179,13 @@ def _platform_skill_destination(platform_name: str, *, project: bool = False, pr
             return (project_dir or Path(".")) / ".agents" / "skills" / "graphify" / "SKILL.md"
         return Path.home() / ".agents" / "skills" / "graphify" / "SKILL.md"
 
+    if platform_name == "deepagents":
+        # DeepAgents-Code discovers the generic user-global Agent Skills path,
+        # but project-local installs use its own .deepagents/skills tree.
+        if project:
+            return (project_dir or Path(".")) / ".deepagents" / "skills" / "graphify" / "SKILL.md"
+        return Path.home() / ".agents" / "skills" / "graphify" / "SKILL.md"
+
     if platform_name in ("antigravity", "antigravity-windows"):
         if project:
             return (project_dir or Path(".")) / ".agents" / "skills" / "graphify" / "SKILL.md"
@@ -332,6 +339,83 @@ def _remove_skill_file(platform_name: str, *, project: bool = False, project_dir
         except OSError:
             break
     return removed
+
+
+_DEEPAGENTS_MCP_ENTRY = {
+    "command": "graphify-mcp",
+    "args": [],
+    "transport": "stdio",
+}
+
+
+def _deepagents_mcp_config_path(*, project: bool = False, project_dir: Path | None = None) -> Path:
+    """Return the .mcp.json path DeepAgents-Code reads for this install scope."""
+    if project:
+        return (project_dir or Path(".")) / ".mcp.json"
+    return Path.home() / ".deepagents" / ".mcp.json"
+
+
+def _read_mcp_config(path: Path) -> dict:
+    if not path.exists():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        print(f"error: cannot parse {path}: {exc}", file=sys.stderr)
+        sys.exit(1)
+    if not isinstance(data, dict):
+        print(f"error: {path} must contain a JSON object", file=sys.stderr)
+        sys.exit(1)
+    return data
+
+
+def _write_mcp_config(path: Path, data: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+
+
+def _install_deepagents_mcp_config(
+    *, project: bool = False, project_dir: Path | None = None, force: bool = False
+) -> Path:
+    """Merge graphify's stdio MCP server into DeepAgents-Code .mcp.json."""
+    path = _deepagents_mcp_config_path(project=project, project_dir=project_dir)
+    data = _read_mcp_config(path)
+    servers = data.setdefault("mcpServers", {})
+    if not isinstance(servers, dict):
+        print(f"error: {path} mcpServers must be a JSON object", file=sys.stderr)
+        sys.exit(1)
+
+    if "graphify" in servers and not force:
+        print(f"  .mcp.json        ->  graphify server already configured (use --force to overwrite)")
+        return path
+
+    if shutil.which("graphify-mcp") is None:
+        print(
+            "  warning: graphify-mcp is not on PATH; writing MCP config anyway",
+            file=sys.stderr,
+        )
+
+    servers["graphify"] = dict(_DEEPAGENTS_MCP_ENTRY)
+    _write_mcp_config(path, data)
+    print(f"  MCP config       ->  {path}")
+    return path
+
+
+def _remove_deepagents_mcp_config(
+    *, project: bool = False, project_dir: Path | None = None
+) -> bool:
+    """Remove only graphify's MCP server entry from DeepAgents-Code .mcp.json."""
+    path = _deepagents_mcp_config_path(project=project, project_dir=project_dir)
+    if not path.exists():
+        return False
+    data = _read_mcp_config(path)
+    servers = data.get("mcpServers")
+    if not isinstance(servers, dict) or "graphify" not in servers:
+        return False
+    del servers["graphify"]
+    _write_mcp_config(path, data)
+    print(f"  MCP config       ->  graphify server removed from {path}")
+    return True
 
 
 def _project_scope_root(path: Path, project_dir: Path) -> Path:
@@ -574,6 +658,15 @@ _PLATFORM_CONFIG: dict[str, dict] = {
         "claude_md": False,
         "skill_refs": "agents",
     },
+    "deepagents": {
+        # DeepAgents-Code invokes Agent Skills via /skill:<name>. User scope
+        # reuses the spec-global ~/.agents/skills path it already scans; project
+        # scope is overridden in _platform_skill_destination to .deepagents/skills.
+        "skill_file": "skill-deepagents.md",
+        "skill_dst": Path(".deepagents") / "skills" / "graphify" / "SKILL.md",
+        "claude_md": False,
+        "skill_refs": "deepagents",
+    },
     "devin": {
         # Monolith: devin ships the full SKILL.md inline, no references/ sidecar.
         "skill_file": "skill-devin.md",
@@ -587,7 +680,7 @@ _PLATFORM_CONFIG: dict[str, dict] = {
 # CLI-only platform aliases, resolved to a real _PLATFORM_CONFIG key before
 # dispatch. `skills` is the friendly alias for the generic `agents` platform
 # (the Agent-Skills ecosystem calls them "skills").
-_PLATFORM_ALIASES: dict[str, str] = {"skills": "agents"}
+_PLATFORM_ALIASES: dict[str, str] = {"skills": "agents", "deepagents-code": "deepagents"}
 
 
 def _canonical_platform(platform_name: str) -> str:
@@ -670,13 +763,26 @@ def _print_banner() -> None:
         pass
 
 
-def install(platform: str = "claude", *, project: bool = False, project_dir: Path | None = None) -> None:
+def install(
+    platform: str = "claude",
+    *,
+    project: bool = False,
+    project_dir: Path | None = None,
+    mcp: bool = False,
+    force: bool = False,
+) -> None:
     _print_banner()
     platform = _canonical_platform(platform)
     if platform == "gemini":
+        if mcp:
+            print("error: --mcp is only supported for --platform deepagents", file=sys.stderr)
+            sys.exit(1)
         gemini_install(project_dir=project_dir, project=project)
         return
     if platform == "cursor":
+        if mcp:
+            print("error: --mcp is only supported for --platform deepagents", file=sys.stderr)
+            sys.exit(1)
         _cursor_install(Path("."))
         return
     # On Windows, antigravity needs the PowerShell skill, not the bash one
@@ -688,10 +794,15 @@ def install(platform: str = "claude", *, project: bool = False, project_dir: Pat
             file=sys.stderr,
         )
         sys.exit(1)
+    if mcp and platform != "deepagents":
+        print("error: --mcp is only supported for --platform deepagents", file=sys.stderr)
+        sys.exit(1)
 
     cfg = _PLATFORM_CONFIG[platform]
     project_dir = project_dir or Path(".")
     skill_dst = _copy_skill_file(platform, project=project, project_dir=project_dir)
+    if platform == "deepagents" and mcp:
+        _install_deepagents_mcp_config(project=project, project_dir=project_dir, force=force)
 
     if platform == "kilo":
         # Kilo Code also supports a native /graphify command file.
@@ -752,14 +863,18 @@ def install(platform: str = "claude", *, project: bool = False, project_dir: Pat
     print()
     print("Done. Open your AI coding assistant and type:")
     print()
-    print("  /graphify .")
+    if platform == "deepagents":
+        print("  /skill:graphify .")
+    else:
+        print("  /graphify .")
     print()
 
 
 def _print_install_usage() -> None:
     platforms = ", ".join([*_PLATFORM_CONFIG, "gemini", "cursor"])
-    print("Usage: graphify install [--project] [--platform P|P]")
+    print("Usage: graphify install [--project] [--platform P|P] [--mcp] [--force]")
     print(f"Platforms: {platforms}")
+    print("--mcp is supported for deepagents and writes a graphify entry to .mcp.json")
 
 
 # The always-on instruction blocks are packaged markdown under graphify/always_on/,
@@ -1684,7 +1799,13 @@ def _agents_platform_uninstall(project_dir: Path | None = None) -> None:
     _agents_uninstall(project_dir or Path("."), platform="agents")
 
 
-def _project_install(platform_name: str, project_dir: Path | None = None) -> None:
+def _project_install(
+    platform_name: str,
+    project_dir: Path | None = None,
+    *,
+    mcp: bool = False,
+    force: bool = False,
+) -> None:
     """Install platform skill/config files in the current project."""
     project_dir = project_dir or Path(".")
     platform_name = _canonical_platform(platform_name)
@@ -1725,11 +1846,24 @@ def _project_install(platform_name: str, project_dir: Path | None = None) -> Non
         # root. `agents` -> ./.agents/skills/graphify/SKILL.md.
         skill_dst = _copy_skill_file(platform_name, project=True, project_dir=project_dir)
         _print_project_git_add_hint([_project_scope_root(skill_dst, project_dir)])
+    elif platform_name == "deepagents":
+        skill_dst = _copy_skill_file("deepagents", project=True, project_dir=project_dir)
+        hint_paths = [_project_scope_root(skill_dst, project_dir)]
+        if mcp:
+            hint_paths.append(
+                _install_deepagents_mcp_config(project=True, project_dir=project_dir, force=force)
+            )
+        _print_project_git_add_hint(hint_paths)
     else:
-        install(platform=platform_name, project=True, project_dir=project_dir)
+        install(platform=platform_name, project=True, project_dir=project_dir, mcp=mcp, force=force)
 
 
-def _project_uninstall(platform_name: str, project_dir: Path | None = None) -> None:
+def _project_uninstall(
+    platform_name: str,
+    project_dir: Path | None = None,
+    *,
+    mcp: bool = False,
+) -> None:
     """Remove project-scoped platform skill/config files only."""
     project_dir = project_dir or Path(".")
     platform_name = _canonical_platform(platform_name)
@@ -1758,6 +1892,11 @@ def _project_uninstall(platform_name: str, project_dir: Path | None = None) -> N
     elif platform_name in ("copilot", "pi", "kimi", "agents"):
         removed = _remove_skill_file(platform_name, project=True, project_dir=project_dir)
         if not removed:
+            print("nothing to remove")
+    elif platform_name == "deepagents":
+        removed = _remove_skill_file("deepagents", project=True, project_dir=project_dir)
+        removed_mcp = _remove_deepagents_mcp_config(project=True, project_dir=project_dir) if mcp else False
+        if not removed and not removed_mcp:
             print("nothing to remove")
     elif platform_name == "codebuddy":
         codebuddy_uninstall(project_dir)
@@ -1949,6 +2088,8 @@ def uninstall_all(project_dir: Path | None = None, purge: bool = False) -> None:
     # The generic agents platform's user-scope skill lives at ~/.agents/skills,
     # which neither the AGENTS.md cleanup nor amp's removal reaches.
     _remove_skill_file("agents")
+    _remove_skill_file("deepagents")
+    _remove_deepagents_mcp_config(project=True, project_dir=pd)
     _uninstall_opencode_plugin(pd)
     _uninstall_codex_hook(pd)
 
@@ -2195,7 +2336,7 @@ def main() -> None:
         print("Usage: graphify <command>")
         print()
         print("Commands:")
-        print("  install [--platform P]  copy skill to platform config dir (claude|windows|codebuddy|codex|opencode|aider|amp|agents|claw|droid|trae|trae-cn|gemini|cursor|antigravity|hermes|kiro|pi|devin)")
+        print("  install [--platform P]  copy skill to platform config dir (claude|windows|codebuddy|codex|opencode|aider|amp|agents|deepagents|claw|droid|trae|trae-cn|gemini|cursor|antigravity|hermes|kiro|pi|devin)")
         print("  uninstall               remove graphify from all detected platforms in one shot")
         print("    --purge                 also delete graphify-out/ directory")
         print("  path \"A\" \"B\"            shortest path between two nodes in graph.json")
@@ -2372,6 +2513,8 @@ def main() -> None:
         print("  pi uninstall            remove skill from ~/.pi/agent/skills/graphify/")
         print("  devin install           write skill to ~/.config/devin/skills/graphify/ (Devin CLI)")
         print("  devin uninstall         remove skill from ~/.config/devin/skills/graphify/")
+        print("  deepagents install      write skill for /skill:graphify (add --mcp for .mcp.json)")
+        print("  deepagents uninstall    remove DeepAgents skill (add --mcp to remove .mcp.json entry)")
         print()
         return
 
@@ -2392,6 +2535,8 @@ def main() -> None:
         default_platform = "windows" if platform.system() == "Windows" else "claude"
         selected_platform: str | None = None
         project_scope = False
+        mcp_config = False
+        force_config = False
         args = sys.argv[2:]
         i = 0
         while i < len(args):
@@ -2401,6 +2546,12 @@ def main() -> None:
                 return
             if arg == "--project":
                 project_scope = True
+                i += 1
+            elif arg == "--mcp":
+                mcp_config = True
+                i += 1
+            elif arg == "--force":
+                force_config = True
                 i += 1
             elif arg.startswith("--platform="):
                 candidate = arg.split("=", 1)[1]
@@ -2429,19 +2580,24 @@ def main() -> None:
                 selected_platform = arg
                 i += 1
         chosen_platform = selected_platform or default_platform
+        canonical_platform = _canonical_platform(chosen_platform)
+        if mcp_config and canonical_platform != "deepagents":
+            print("error: --mcp is only supported for --platform deepagents", file=sys.stderr)
+            sys.exit(1)
         if project_scope:
-            _project_install(chosen_platform, Path("."))
+            _project_install(chosen_platform, Path("."), mcp=mcp_config, force=force_config)
         else:
-            install(platform=chosen_platform)
+            install(platform=chosen_platform, mcp=mcp_config, force=force_config)
     elif cmd == "uninstall":
         args = sys.argv[2:]
         purge = "--purge" in args
         project_scope = "--project" in args
+        mcp_config = "--mcp" in args
         selected_platform = None
         i = 0
         while i < len(args):
             arg = args[i]
-            if arg in ("--purge", "--project"):
+            if arg in ("--purge", "--project", "--mcp"):
                 i += 1
             elif arg.startswith("--platform="):
                 selected_platform = arg.split("=", 1)[1]
@@ -2458,13 +2614,39 @@ def main() -> None:
             else:
                 selected_platform = arg
                 i += 1
+        if mcp_config and _canonical_platform(selected_platform or "") != "deepagents":
+            print("error: --mcp is only supported for --platform deepagents", file=sys.stderr)
+            sys.exit(1)
         if project_scope:
             if selected_platform:
-                _project_uninstall(selected_platform, Path("."))
+                _project_uninstall(selected_platform, Path("."), mcp=mcp_config)
             else:
                 _project_uninstall_all(Path("."))
         else:
-            uninstall_all(purge=purge)
+            if selected_platform:
+                platform_name = _canonical_platform(selected_platform)
+                if platform_name == "gemini":
+                    gemini_uninstall()
+                elif platform_name == "cursor":
+                    _cursor_uninstall(Path("."))
+                elif platform_name in _PLATFORM_CONFIG:
+                    removed = _remove_skill_file(platform_name)
+                    removed_mcp = (
+                        _remove_deepagents_mcp_config(project=False)
+                        if platform_name == "deepagents" and mcp_config
+                        else False
+                    )
+                    print("skill removed" if removed else "nothing to remove")
+                    if removed_mcp and not removed:
+                        print("MCP config removed")
+                else:
+                    print(
+                        f"error: unknown platform '{selected_platform}'. Choose from: {', '.join(_PLATFORM_CONFIG)}, gemini, cursor",
+                        file=sys.stderr,
+                    )
+                    sys.exit(1)
+            else:
+                uninstall_all(purge=purge)
     elif cmd == "claude":
         subcmd = sys.argv[2] if len(sys.argv) > 2 else ""
         if subcmd == "install":
@@ -2610,6 +2792,29 @@ def main() -> None:
                 _agents_platform_uninstall(Path("."))
         else:
             print(f"Usage: graphify {cmd} [install|uninstall]", file=sys.stderr)
+            sys.exit(1)
+    elif cmd in ("deepagents", "deepagents-code"):
+        subcmd = sys.argv[2] if len(sys.argv) > 2 else ""
+        mcp_config = "--mcp" in sys.argv[3:]
+        force_config = "--force" in sys.argv[3:]
+        if subcmd == "install":
+            if "--project" in sys.argv[3:]:
+                _project_install(
+                    "deepagents", Path("."), mcp=mcp_config, force=force_config
+                )
+            else:
+                install("deepagents", mcp=mcp_config, force=force_config)
+        elif subcmd == "uninstall":
+            if "--project" in sys.argv[3:]:
+                _project_uninstall("deepagents", Path("."), mcp=mcp_config)
+            else:
+                removed = _remove_skill_file("deepagents")
+                removed_mcp = _remove_deepagents_mcp_config(project=False) if mcp_config else False
+                print("skill removed" if removed else "nothing to remove")
+                if removed_mcp and not removed:
+                    print("MCP config removed")
+        else:
+            print(f"Usage: graphify {cmd} [install|uninstall] [--project] [--mcp] [--force]", file=sys.stderr)
             sys.exit(1)
     elif cmd in ("aider", "codex", "opencode", "claw", "droid", "trae", "trae-cn", "hermes"):
         subcmd = sys.argv[2] if len(sys.argv) > 2 else ""

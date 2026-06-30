@@ -10,6 +10,16 @@ build/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
+.env
+.env.*
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+*.jks
+credentials.json
+token.json
 *.so
 *.egg
 .graphify/

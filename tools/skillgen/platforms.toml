@@ -143,6 +143,18 @@ dispatch = "task-tool-disk"
 extraction = "verbose"
 hooks_variant = "agents-md"
 
+[platform.deepagents]
+bucket = "split"
+core = "core"
+skill_dst = "graphify/skill-deepagents.md"
+refs_dst = "graphify/skills/deepagents/references"
+description = "Index, query, and navigate a repository knowledge graph for architecture, dependencies, code paths, and project content."
+license = "MIT"
+dispatch = "task-tool-disk"
+extraction = "verbose"
+hooks_variant = "agents-md"
+extra_sections = ["deepagents-notes"]
+
 [platform.trae]
 bucket = "split"
 core = "core"

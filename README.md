@@ -145,6 +145,7 @@ for example `graphify claude install --project` or `graphify codex install --pro
 | Kimi Code | `graphify install --platform kimi` |
 | Amp | `graphify amp install` |
 | Agent Skills (cross-framework) | `graphify install --platform agents` (alias `--platform skills`) |
+| DeepAgents-Code | `graphify install --platform deepagents` |
 | Kiro IDE/CLI | `graphify kiro install` |
 | Pi coding agent | `graphify install --platform pi` |
 | Cursor | `graphify cursor install` |
@@ -154,6 +155,8 @@ for example `graphify claude install --project` or `graphify codex install --pro
 Codex users also need `multi_agent = true` under `[features]` in `~/.codex/config.toml` for parallel extraction. CodeBuddy uses the same Agent tool and PreToolUse hook mechanism as Claude Code. Factory Droid uses the `Task` tool for parallel subagent dispatch. OpenClaw and Aider use sequential extraction (parallel agent support is still early on those platforms). Trae uses the Agent tool for parallel subagent dispatch and does **not** support PreToolUse hooks — AGENTS.md is the always-on mechanism.
 
 `--platform agents` (alias `--platform skills`) targets the generic cross-framework [Agent-Skills](https://github.com/anthropics/skills) locations: the spec's user-global `~/.agents/skills/` (read by `npx skills` and spec-compliant frameworks) for a global install, and `./.agents/skills/` for a project (`--project`) install. The bare `graphify install` stays single-platform (Claude Code) by design — use the named `agents` platform when you want the skill discoverable by any framework that reads `.agents/skills`.
+
+`--platform deepagents` installs a DeepAgents-Code-specific skill that is invoked as `/skill:graphify`. User-scope installs write to `~/.agents/skills/graphify/SKILL.md`; project-scope installs write to `./.deepagents/skills/graphify/SKILL.md`. Add `--mcp` to also merge a `graphify` stdio server into `.mcp.json` (or `~/.deepagents/.mcp.json` for user scope), and use `graphify uninstall --platform deepagents --mcp` to remove that MCP entry.
 
 > Codex uses `$graphify` instead of `/graphify`.
 

@@ -8,6 +8,7 @@ lives only in the references, and no reference duplicates core content.
 """
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 
@@ -277,7 +278,11 @@ def test_descriptions_are_unified():
     platforms = gen.load_platforms()
     for key, p in platforms.items():
         body = gen.render(p)[0].content
-        assert expected_line in body, f"[{key}] missing the unified description line"
+        if key == "deepagents":
+            assert 'description: "Index, query, and navigate a repository knowledge graph' in body
+            assert len(p.description or "") < 200
+        else:
+            assert expected_line in body, f"[{key}] missing the unified description line"
         # None of the drifted v8 wording may survive on any platform.
         assert "Provides persistent graph with god nodes" not in body, f"[{key}] kept old wording"
         assert "treat the question as a /graphify query." not in body, f"[{key}] kept old wording"
@@ -398,10 +403,24 @@ def test_all_progressive_hosts_check_and_audit_clean():
 def test_no_host_has_trigger_in_frontmatter():
     """No split host emits a trigger: field — not part of Agent Skills spec (#1180)."""
     for key in ("claude", "codex", "opencode", "kilo", "copilot", "claw", "droid",
-                "amp", "trae", "vscode", "kiro", "pi"):
+                "amp", "agents", "deepagents", "trae", "vscode", "kiro", "pi"):
         core, _ = _platform_artifacts(key)
         head = core.split("---", 2)[1]
         assert "trigger:" not in head, f"[{key}] unexpectedly has a trigger: line"
+
+
+def test_deepagents_uses_skill_invocation_and_license():
+    """DeepAgents gets its own invocation convention and Agent Skills metadata."""
+    core, refs = _platform_artifacts("deepagents")
+    assert core.startswith("---\nname: graphify\n")
+    assert "license: MIT" in core.split("---", 2)[1]
+    assert "# /skill:graphify" in core
+    assert "/skill:graphify --help" in core
+    assert re.search(r"/graphify(?!-out)", core) is None
+    assert "graphify update ." in core
+    assert "graphify-mcp" in core
+    for name, body in refs.items():
+        assert re.search(r"/graphify(?!-out)", body) is None, f"{name} kept /graphify"
 
 
 def test_kilo_renders_its_rules_tail_section():
