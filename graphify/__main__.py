@@ -342,17 +342,14 @@ def _remove_skill_file(platform_name: str, *, project: bool = False, project_dir
 
 
 _DEEPAGENTS_MCP_ENTRY = {
-    "command": "graphify-mcp",
-    "args": [],
-    "transport": "stdio",
+    "transport": "http",
+    "url": "http://127.0.0.1:8081/mcp",
 }
 
 
 def _deepagents_mcp_config_path(*, project: bool = False, project_dir: Path | None = None) -> Path:
-    """Return the .mcp.json path DeepAgents-Code reads for this install scope."""
-    if project:
-        return (project_dir or Path(".")) / ".mcp.json"
-    return Path.home() / ".deepagents" / ".mcp.json"
+    """Return the repo-local .mcp.json path DeepAgents-Code reads."""
+    return (project_dir or Path(".")) / ".mcp.json"
 
 
 def _read_mcp_config(path: Path) -> dict:
@@ -377,7 +374,7 @@ def _write_mcp_config(path: Path, data: dict) -> None:
 def _install_deepagents_mcp_config(
     *, project: bool = False, project_dir: Path | None = None, force: bool = False
 ) -> Path:
-    """Merge graphify's stdio MCP server into DeepAgents-Code .mcp.json."""
+    """Merge graphify's HTTP MCP server into DeepAgents-Code .mcp.json."""
     path = _deepagents_mcp_config_path(project=project, project_dir=project_dir)
     data = _read_mcp_config(path)
     servers = data.setdefault("mcpServers", {})
@@ -388,12 +385,6 @@ def _install_deepagents_mcp_config(
     if "graphify" in servers and not force:
         print(f"  .mcp.json        ->  graphify server already configured (use --force to overwrite)")
         return path
-
-    if shutil.which("graphify-mcp") is None:
-        print(
-            "  warning: graphify-mcp is not on PATH; writing MCP config anyway",
-            file=sys.stderr,
-        )
 
     servers["graphify"] = dict(_DEEPAGENTS_MCP_ENTRY)
     _write_mcp_config(path, data)
@@ -797,6 +788,9 @@ def install(
     if mcp and platform != "deepagents":
         print("error: --mcp is only supported for --platform deepagents", file=sys.stderr)
         sys.exit(1)
+    if mcp and platform == "deepagents" and not project:
+        print("error: DeepAgents MCP config is repo-scoped; use --project", file=sys.stderr)
+        sys.exit(1)
 
     cfg = _PLATFORM_CONFIG[platform]
     project_dir = project_dir or Path(".")
@@ -874,7 +868,7 @@ def _print_install_usage() -> None:
     platforms = ", ".join([*_PLATFORM_CONFIG, "gemini", "cursor"])
     print("Usage: graphify install [--project] [--platform P|P] [--mcp] [--force]")
     print(f"Platforms: {platforms}")
-    print("--mcp is supported for deepagents and writes a graphify entry to .mcp.json")
+    print("--mcp is supported for project-scoped deepagents installs and writes an HTTP graphify entry to repo .mcp.json")
 
 
 # The always-on instruction blocks are packaged markdown under graphify/always_on/,
@@ -2089,6 +2083,8 @@ def uninstall_all(project_dir: Path | None = None, purge: bool = False) -> None:
     # which neither the AGENTS.md cleanup nor amp's removal reaches.
     _remove_skill_file("agents")
     _remove_skill_file("deepagents")
+    # Bare uninstall is advertised as all-platform cleanup, so remove the
+    # repo-local DeepAgents MCP entry if install --mcp created one.
     _remove_deepagents_mcp_config(project=True, project_dir=pd)
     _uninstall_opencode_plugin(pd)
     _uninstall_codex_hook(pd)
@@ -2513,8 +2509,8 @@ def main() -> None:
         print("  pi uninstall            remove skill from ~/.pi/agent/skills/graphify/")
         print("  devin install           write skill to ~/.config/devin/skills/graphify/ (Devin CLI)")
         print("  devin uninstall         remove skill from ~/.config/devin/skills/graphify/")
-        print("  deepagents install      write skill for /skill:graphify (add --mcp for .mcp.json)")
-        print("  deepagents uninstall    remove DeepAgents skill (add --mcp to remove .mcp.json entry)")
+        print("  deepagents install      write skill for /skill:graphify (add --project --mcp for repo HTTP .mcp.json)")
+        print("  deepagents uninstall    remove DeepAgents skill (add --project --mcp to remove repo .mcp.json entry)")
         print()
         return
 
@@ -2616,6 +2612,9 @@ def main() -> None:
                 i += 1
         if mcp_config and _canonical_platform(selected_platform or "") != "deepagents":
             print("error: --mcp is only supported for --platform deepagents", file=sys.stderr)
+            sys.exit(1)
+        if mcp_config and not project_scope:
+            print("error: DeepAgents MCP config is repo-scoped; use --project", file=sys.stderr)
             sys.exit(1)
         if project_scope:
             if selected_platform:
@@ -2808,11 +2807,11 @@ def main() -> None:
             if "--project" in sys.argv[3:]:
                 _project_uninstall("deepagents", Path("."), mcp=mcp_config)
             else:
+                if mcp_config:
+                    print("error: DeepAgents MCP config is repo-scoped; use --project", file=sys.stderr)
+                    sys.exit(1)
                 removed = _remove_skill_file("deepagents")
-                removed_mcp = _remove_deepagents_mcp_config(project=False) if mcp_config else False
                 print("skill removed" if removed else "nothing to remove")
-                if removed_mcp and not removed:
-                    print("MCP config removed")
         else:
             print(f"Usage: graphify {cmd} [install|uninstall] [--project] [--mcp] [--force]", file=sys.stderr)
             sys.exit(1)

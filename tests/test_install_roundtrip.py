@@ -18,6 +18,7 @@ from __future__ import annotations
 import os
 import json
 import shutil
+import sys
 import tempfile
 from pathlib import Path
 from unittest.mock import patch
@@ -167,12 +168,60 @@ def test_deepagents_mcp_config_merges_and_removes(tmp_path, monkeypatch):
     data = json.loads(config.read_text(encoding="utf-8"))
     assert data["mcpServers"]["existing"] == {"command": "server"}
     assert data["mcpServers"]["graphify"] == {
-        "command": "graphify-mcp",
-        "args": [],
-        "transport": "stdio",
+        "transport": "http",
+        "url": "http://127.0.0.1:8081/mcp",
     }
 
     assert mainmod._remove_deepagents_mcp_config(project=True, project_dir=project_dir)
+    data = json.loads(config.read_text(encoding="utf-8"))
+    assert data["mcpServers"] == {"existing": {"command": "server"}}
+
+
+def test_deepagents_user_skill_install_does_not_write_repo_mcp_config(tmp_path, monkeypatch):
+    """User-scope DeepAgents skill install does not write repo-local MCP config."""
+    home = tmp_path / "home"
+    project_dir = tmp_path / "proj"
+    home.mkdir()
+    project_dir.mkdir()
+    monkeypatch.chdir(project_dir)
+
+    with patch("graphify.__main__.Path.home", return_value=home):
+        monkeypatch.setattr(sys, "argv", ["graphify", "deepagents", "install", "--mcp"])
+        with pytest.raises(SystemExit):
+            mainmod.main()
+
+        assert not (project_dir / ".mcp.json").exists()
+        assert not (home / ".deepagents" / ".mcp.json").exists()
+        assert not (home / ".agents" / "skills" / "graphify" / "SKILL.md").exists()
+
+
+def test_deepagents_project_install_writes_repo_mcp_config(tmp_path, monkeypatch):
+    """Project-scope DeepAgents install writes repo-local MCP config."""
+    home = tmp_path / "home"
+    project_dir = tmp_path / "proj"
+    home.mkdir()
+    project_dir.mkdir()
+    monkeypatch.chdir(project_dir)
+
+    config = project_dir / ".mcp.json"
+    config.write_text(
+        json.dumps({"mcpServers": {"existing": {"command": "server"}}}),
+        encoding="utf-8",
+    )
+
+    with patch("graphify.__main__.Path.home", return_value=home):
+        monkeypatch.setattr(sys, "argv", ["graphify", "deepagents", "install", "--project", "--mcp"])
+        mainmod.main()
+        data = json.loads(config.read_text(encoding="utf-8"))
+        assert data["mcpServers"]["graphify"] == {
+            "transport": "http",
+            "url": "http://127.0.0.1:8081/mcp",
+        }
+        assert not (home / ".deepagents" / ".mcp.json").exists()
+
+        monkeypatch.setattr(sys, "argv", ["graphify", "deepagents", "uninstall", "--project", "--mcp"])
+        mainmod.main()
+
     data = json.loads(config.read_text(encoding="utf-8"))
     assert data["mcpServers"] == {"existing": {"command": "server"}}
 

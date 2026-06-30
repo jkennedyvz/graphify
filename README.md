@@ -156,7 +156,7 @@ Codex users also need `multi_agent = true` under `[features]` in `~/.codex/confi
 
 `--platform agents` (alias `--platform skills`) targets the generic cross-framework [Agent-Skills](https://github.com/anthropics/skills) locations: the spec's user-global `~/.agents/skills/` (read by `npx skills` and spec-compliant frameworks) for a global install, and `./.agents/skills/` for a project (`--project`) install. The bare `graphify install` stays single-platform (Claude Code) by design — use the named `agents` platform when you want the skill discoverable by any framework that reads `.agents/skills`.
 
-`--platform deepagents` installs a DeepAgents-Code-specific skill that is invoked as `/skill:graphify`. User-scope installs write to `~/.agents/skills/graphify/SKILL.md`; project-scope installs write to `./.deepagents/skills/graphify/SKILL.md`. Add `--mcp` to also merge a `graphify` stdio server into `.mcp.json` (or `~/.deepagents/.mcp.json` for user scope), and use `graphify uninstall --platform deepagents --mcp` to remove that MCP entry.
+`--platform deepagents` installs a DeepAgents-Code-specific skill that is invoked as `/skill:graphify`. User-scope installs write to `~/.agents/skills/graphify/SKILL.md`; project-scope installs write to `./.deepagents/skills/graphify/SKILL.md`. Add `--project --mcp` to also merge a repo-local `graphify` HTTP server entry into `./.mcp.json`, defaulting to `http://127.0.0.1:8081/mcp`; start it with `graphify-mcp graphify-out/graph.json --transport http --port 8081`. Use `graphify uninstall --project --platform deepagents --mcp` to remove that MCP entry.
 
 > Codex uses `$graphify` instead of `/graphify`.
 
